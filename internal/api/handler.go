@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/bootdotdev/learn-web-security/internal/accounts"
 	"github.com/bootdotdev/learn-web-security/internal/auth/sessions"
@@ -95,6 +96,24 @@ func (handler *Handler) Products(responseWriter http.ResponseWriter, request *ht
 }
 
 func (handler *Handler) WarehouseOrders(responseWriter http.ResponseWriter, request *http.Request) {
+	rawKey := request.Header.Get("X-API-Key")
+	if rawKey == "" {
+		httpx.RespondWithError(responseWriter, http.StatusUnauthorized, "API key required")
+		return
+	}
+	apiKey, found, err := handler.apiStore.FindKey(request.Context(), rawKey)
+	if err != nil {
+		handler.internalError(responseWriter, request, err)
+		return
+	}
+	if !found {
+		httpx.RespondWithError(responseWriter, http.StatusUnauthorized, "Invalid API key")
+		return
+	}
+	if !hasScope(apiKey.Scope, "orders:read") {
+		httpx.RespondWithError(responseWriter, http.StatusForbidden, "API key is missing the orders:read scope")
+		return
+	}
 	orders, err := handler.orderStore.ListAll(request.Context())
 	if err != nil {
 		handler.internalError(responseWriter, request, err)
@@ -123,6 +142,15 @@ func (handler *Handler) requireAuthentication(responseWriter http.ResponseWriter
 		return accounts.CurrentSession{}, false
 	}
 	return current, true
+}
+
+func hasScope(scope string, required string) bool {
+	for _, candidate := range strings.Split(scope, ",") {
+		if strings.TrimSpace(candidate) == required {
+			return true
+		}
+	}
+	return false
 }
 
 func (handler *Handler) internalError(responseWriter http.ResponseWriter, request *http.Request, err error) {
